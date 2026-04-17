@@ -182,8 +182,29 @@ async function predictWebcam() {
   canvasCtx.save();
   canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
 
-  // Draw webcam feed to canvas
-  canvasCtx.drawImage(video, 0, 0, canvasElement.width, canvasElement.height);
+  // Calculate object-fit: cover dimensions to prevent video distortion (keeps face clear)
+  const canvasRatio = canvasElement.width / canvasElement.height;
+  const videoRatio = video.videoWidth / video.videoHeight;
+
+  let drawWidth = canvasElement.width;
+  let drawHeight = canvasElement.height;
+  let offsetX = 0;
+  let offsetY = 0;
+
+  if (videoRatio > canvasRatio) {
+    // Video is proportionally wider than the canvas
+    drawHeight = canvasElement.height;
+    drawWidth = video.videoWidth * (canvasElement.height / video.videoHeight);
+    offsetX = (canvasElement.width - drawWidth) / 2;
+  } else {
+    // Canvas is proportionally wider than the video
+    drawWidth = canvasElement.width;
+    drawHeight = video.videoHeight * (canvasElement.width / video.videoWidth);
+    offsetY = (canvasElement.height - drawHeight) / 2;
+  }
+
+  // Draw webcam feed to canvas using the correct aspect ratio
+  canvasCtx.drawImage(video, offsetX, offsetY, drawWidth, drawHeight);
 
   // Process Hand Landmarks
   if (results.landmarks) {
@@ -192,13 +213,11 @@ async function predictWebcam() {
       const thumbTip = landmarks[4];
       const indexTip = landmarks[8];
 
-      // Convert normalized coordinates to canvas coordinates
-      // Note: Because canvas is mirrored in CSS (scaleX(-1)), 
-      // we don't need to flip X manually here, drawing at normal X will appear correctly mapped.
-      const tX = thumbTip.x * canvasElement.width;
-      const tY = thumbTip.y * canvasElement.height;
-      const iX = indexTip.x * canvasElement.width;
-      const iY = indexTip.y * canvasElement.height;
+      // Convert normalized coordinates to the appropriately scaled/offset canvas coordinates
+      const tX = offsetX + thumbTip.x * drawWidth;
+      const tY = offsetY + thumbTip.y * drawHeight;
+      const iX = offsetX + indexTip.x * drawWidth;
+      const iY = offsetY + indexTip.y * drawHeight;
 
       // Calculate distance between thumb and index finger
       const dist = Math.hypot(tX - iX, tY - iY);
@@ -212,7 +231,7 @@ async function predictWebcam() {
       canvasCtx.fillStyle = isPinching ? 'red' : 'rgba(0, 255, 0, 0.5)';
       for (const lm of landmarks) {
         canvasCtx.beginPath();
-        canvasCtx.arc(lm.x * canvasElement.width, lm.y * canvasElement.height, 4, 0, 2 * Math.PI);
+        canvasCtx.arc(offsetX + lm.x * drawWidth, offsetY + lm.y * drawHeight, 4, 0, 2 * Math.PI);
         canvasCtx.fill();
       }
       
