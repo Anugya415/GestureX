@@ -56,10 +56,11 @@ class Point {
 }
 
 class ElasticString {
-  constructor(startX, startY, endX, endY, numPoints = 20) {
+  constructor(startX, startY, endX, endY, numPoints = 25) {
     this.points = [];
-    this.tension = 0.05;
-    this.damping = 0.9;
+    this.tension = 0.08; // Increased tension for a snappier feel
+    this.damping = 0.85; // slightly less damping to allow some realistic bounce
+    this.grabbedPoint = null;
     
     for (let i = 0; i < numPoints; i++) {
       const t = i / (numPoints - 1);
@@ -84,43 +85,60 @@ class ElasticString {
       const avgX = (prev.x + next.x) / 2;
       const avgY = (prev.y + next.y) / 2;
 
-      curr.vx += (avgX - curr.x) * 0.1;
-      curr.vy += (avgY - curr.y) * 0.1;
+      curr.vx += (avgX - curr.x) * 0.15; // Increased neighbor attraction for smoother curves
+      curr.vy += (avgY - curr.y) * 0.15;
     }
   }
 
   draw(ctx) {
     ctx.beginPath();
     ctx.moveTo(this.points[0].x, this.points[0].y);
-    for (let i = 1; i < this.points.length; i++) {
-      ctx.lineTo(this.points[i].x, this.points[i].y);
+    
+    // Draw using quadratic bezier curves for a much smoother, realistic string
+    for (let i = 1; i < this.points.length - 1; i++) {
+      const xc = (this.points[i].x + this.points[i + 1].x) / 2;
+      const yc = (this.points[i].y + this.points[i + 1].y) / 2;
+      ctx.quadraticCurveTo(this.points[i].x, this.points[i].y, xc, yc);
     }
+    // Draw the last line segment
+    const last = this.points[this.points.length - 1];
+    ctx.lineTo(last.x, last.y);
+    
     ctx.strokeStyle = 'white';
-    ctx.lineWidth = 4;
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
     ctx.stroke();
   }
 
   interact(pinchX, pinchY, isPinching) {
-    if (!isPinching) return;
-
-    let closestPoint = null;
-    let minDist = 50; // Interaction radius
-
-    for (let i = 1; i < this.points.length - 1; i++) {
-      const p = this.points[i];
-      const dist = Math.hypot(p.x - pinchX, p.y - pinchY);
-      if (dist < minDist) {
-        minDist = dist;
-        closestPoint = p;
-      }
+    if (!isPinching) {
+      this.grabbedPoint = null; // Release the string
+      return;
     }
 
-    if (closestPoint) {
-      // Pull the point to the pinch location
-      closestPoint.x = pinchX;
-      closestPoint.y = pinchY;
-      closestPoint.vx = 0;
-      closestPoint.vy = 0;
+    if (!this.grabbedPoint) {
+      // Find the closest point only when the pinch FIRST starts
+      let closestPoint = null;
+      let minDist = 70; // Slightly larger interaction radius to make grabbing easier
+
+      for (let i = 1; i < this.points.length - 1; i++) {
+        const p = this.points[i];
+        const dist = Math.hypot(p.x - pinchX, p.y - pinchY);
+        if (dist < minDist) {
+          minDist = dist;
+          closestPoint = p;
+        }
+      }
+      this.grabbedPoint = closestPoint;
+    }
+
+    if (this.grabbedPoint) {
+      // Hold firmly onto the grabbed point
+      this.grabbedPoint.x = pinchX;
+      this.grabbedPoint.y = pinchY;
+      this.grabbedPoint.vx = 0;
+      this.grabbedPoint.vy = 0;
     }
   }
 }
@@ -132,6 +150,43 @@ for (let i = 0; i < numStrings; i++) {
   const x = window.innerWidth * (0.2 + (i * 0.15));
   strings.push(new ElasticString(x, window.innerHeight * 0.1, x, window.innerHeight * 0.9, 30));
 }
+
+// ==========================================
+// UI & STATE MANAGEMENT
+// ==========================================
+const landingPage = document.getElementById('landing-page');
+const experienceContainer = document.getElementById('experience-container');
+const launchBtn = document.getElementById('launch-btn');
+const exitBtn = document.getElementById('exit-btn');
+
+let isExperienceActive = false;
+let modelInitialized = false;
+
+launchBtn.addEventListener('click', async () => {
+  landingPage.classList.remove('active');
+  experienceContainer.classList.add('active');
+  isExperienceActive = true;
+  
+  if (!modelInitialized) {
+    loading.style.display = 'flex';
+    await createHandLandmarker();
+  } else {
+    enableCam();
+  }
+});
+
+exitBtn.addEventListener('click', () => {
+  isExperienceActive = false;
+  experienceContainer.classList.remove('active');
+  landingPage.classList.add('active');
+  
+  // Stop webcam stream
+  if (video.srcObject) {
+    video.srcObject.getTracks().forEach(track => track.stop());
+    video.srcObject = null;
+  }
+});
+
 
 // ==========================================
 // MEDIAPIPE INITIALIZATION
@@ -149,17 +204,16 @@ const createHandLandmarker = async () => {
     numHands: 2
   });
   
+  modelInitialized = true;
   loading.style.display = 'none';
   enableCam();
 };
-
-createHandLandmarker();
 
 // ==========================================
 // WEBCAM & RENDERING
 // ==========================================
 function enableCam() {
-  if (!handLandmarker) return;
+  if (!handLandmarker || !isExperienceActive) return;
 
   const constraints = { video: true };
 
@@ -168,6 +222,10 @@ function enableCam() {
     video.addEventListener("loadeddata", predictWebcam);
   });
 }
+
+let smoothedPinchX = null;
+let smoothedPinchY = null;
+const SMOOTHING_FACTOR = 0.35; // Low-pass filter weight
 
 async function predictWebcam() {
   canvasElement.width = window.innerWidth;
@@ -221,17 +279,29 @@ async function predictWebcam() {
 
       // Calculate distance between thumb and index finger
       const dist = Math.hypot(tX - iX, tY - iY);
-      const isPinching = dist < 40; // Pinch threshold
+      const isPinching = dist < 45; // Slightly larger pinch threshold for realism
 
-      // Midpoint of pinch
-      const pinchX = (tX + iX) / 2;
-      const pinchY = (tY + iY) / 2;
+      // Midpoint of pinch (raw)
+      const rawPinchX = (tX + iX) / 2;
+      const rawPinchY = (tY + iY) / 2;
+
+      // Apply low-pass filter to smooth out tracking jitter
+      if (smoothedPinchX === null) {
+        smoothedPinchX = rawPinchX;
+        smoothedPinchY = rawPinchY;
+      } else {
+        smoothedPinchX = smoothedPinchX + (rawPinchX - smoothedPinchX) * SMOOTHING_FACTOR;
+        smoothedPinchY = smoothedPinchY + (rawPinchY - smoothedPinchY) * SMOOTHING_FACTOR;
+      }
+
+      const pinchX = smoothedPinchX;
+      const pinchY = smoothedPinchY;
 
       // Draw hand landmarks for visual feedback
-      canvasCtx.fillStyle = isPinching ? 'red' : 'rgba(0, 255, 0, 0.5)';
+      canvasCtx.fillStyle = isPinching ? '#ff3366' : 'rgba(0, 255, 0, 0.4)';
       for (const lm of landmarks) {
         canvasCtx.beginPath();
-        canvasCtx.arc(offsetX + lm.x * drawWidth, offsetY + lm.y * drawHeight, 4, 0, 2 * Math.PI);
+        canvasCtx.arc(offsetX + lm.x * drawWidth, offsetY + lm.y * drawHeight, 3.5, 0, 2 * Math.PI);
         canvasCtx.fill();
       }
       
@@ -239,14 +309,22 @@ async function predictWebcam() {
       canvasCtx.beginPath();
       canvasCtx.moveTo(tX, tY);
       canvasCtx.lineTo(iX, iY);
-      canvasCtx.strokeStyle = isPinching ? 'red' : 'green';
-      canvasCtx.lineWidth = 2;
+      canvasCtx.strokeStyle = isPinching ? '#ff3366' : 'rgba(0, 255, 0, 0.6)';
+      canvasCtx.lineWidth = 3;
+      canvasCtx.lineCap = 'round';
       canvasCtx.stroke();
 
       // Interact with strings
       for (const s of strings) {
         s.interact(pinchX, pinchY, isPinching);
       }
+    }
+  } else {
+    // If no hands are detected, release strings and reset smoothing
+    smoothedPinchX = null;
+    smoothedPinchY = null;
+    for (const s of strings) {
+      s.interact(0, 0, false);
     }
   }
 
@@ -259,5 +337,7 @@ async function predictWebcam() {
   canvasCtx.restore();
 
   // Call this function again to keep predicting when the browser is ready.
-  window.requestAnimationFrame(predictWebcam);
+  if (isExperienceActive) {
+    window.requestAnimationFrame(predictWebcam);
+  }
 }

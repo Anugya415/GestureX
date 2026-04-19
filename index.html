@@ -4,12 +4,40 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>gesturex</title>
+    <title>GestureX | Interactive Elasticity</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
   </head>
   <body>
-    <video id="webcam" autoplay playsinline></video>
-    <canvas id="output_canvas"></canvas>
-    <div id="loading">Loading MediaPipe Models...</div>
+    <!-- Background Orb for aesthetics -->
+    <div class="bg-orb"></div>
+
+    <!-- LANDING PAGE -->
+    <main id="landing-page" class="active">
+      <div class="glass-card">
+        <h1 class="gradient-text">GestureX</h1>
+        <p class="subtitle">Experience interactive physical elasticity using just your webcam and hands.</p>
+        <div class="instructions">
+          <p>✋ <strong>Step back</strong> to show your hands.</p>
+          <p>🤏 <strong>Pinch</strong> to grab the elastic strings.</p>
+          <p>🏹 <strong>Pull & Release</strong> to watch them snap!</p>
+        </div>
+        <button id="launch-btn" class="glow-btn">Launch Experience</button>
+      </div>
+    </main>
+
+    <!-- EXPERIENCE CONTAINER -->
+    <div id="experience-container">
+      <video id="webcam" autoplay playsinline></video>
+      <canvas id="output_canvas"></canvas>
+      <button id="exit-btn" class="glass-btn">✖ Exit</button>
+      <div id="loading">
+        <div class="spinner"></div>
+        <span>Initializing AI Models...</span>
+      </div>
+    </div>
+
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>
